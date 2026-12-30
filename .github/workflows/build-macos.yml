@@ -1,0 +1,55 @@
+
+name: Build HackiWin for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+      - "[0-9]*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build HackiWin.app
+        run: |
+          pyinstaller --noconfirm --clean --windowed \
+            --name HackiWin \
+            --add-data "core:core" \
+            main.py
+
+      - name: Package application
+        run: |
+          cd dist
+          zip -r HackiWin-macOS.zip HackiWin.app
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HackiWin-macOS
+          path: dist/HackiWin-macOS.zip
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/HackiWin-macOS.zip
