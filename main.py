@@ -1,6 +1,7 @@
 
 import sys
 import platform
+import webbrowser
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame,
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTextEdit, QFileDialog, QMessageBox, QStackedWidget,
-    QComboBox
+    QComboBox, QLineEdit, QGridLayout
 )
 
 from core.hardware import get_hardware
@@ -17,6 +18,7 @@ from core.efi import (
     create_efi_structure,
     add_component,
     validate_efi,
+    validate_config,
     export_efi
 )
 from core.compatibility import analyze_compatibility
@@ -24,45 +26,67 @@ from core.usb import detect_usb_devices
 from core.installer import get_installer_status
 
 
+APP_VERSION = "0.3.0"
+
+MACOS_RELEASES = [
+    ("High Sierra 10.13", "https://support.apple.com/en-us/102662"),
+    ("Mojave 10.14", "https://support.apple.com/en-us/102662"),
+    ("Catalina 10.15", "https://support.apple.com/en-us/102662"),
+    ("Big Sur 11", "https://support.apple.com/en-us/102662"),
+    ("Monterey 12", "https://support.apple.com/en-us/102662"),
+    ("Ventura 13", "https://support.apple.com/en-us/102662"),
+    ("Sonoma 14", "https://support.apple.com/en-us/102662"),
+    ("Sequoia 15", "https://support.apple.com/en-us/102662"),
+    ("Tahoe 26", "https://support.apple.com/en-us/102662"),
+]
+
 STYLESHEET = """
 QMainWindow {
     background: #080d1a;
 }
+
 QWidget {
     color: #edf3ff;
     font-family: "Segoe UI", "SF Pro Display", sans-serif;
     font-size: 13px;
 }
+
 QFrame#Sidebar, QFrame#GlassCard {
-    background: rgba(25, 39, 68, 220);
-    border: 1px solid rgba(160, 190, 255, 45);
-    border-radius: 19px;
+    background: #172541;
+    border: 1px solid rgba(160,190,255,55);
+    border-radius: 18px;
 }
+
 QFrame#HeroCard {
     background: qlineargradient(
         x1:0, y1:0, x2:1, y2:1,
         stop:0 #243d70, stop:0.55 #24305c, stop:1 #422e70
     );
-    border: 1px solid rgba(190, 210, 255, 75);
-    border-radius: 23px;
+    border: 1px solid rgba(190,210,255,75);
+    border-radius: 22px;
 }
+
 QLabel#Brand {
     font-size: 25px;
     font-weight: 800;
 }
+
 QLabel#PageTitle {
     font-size: 30px;
     font-weight: 800;
     color: white;
 }
+
 QLabel#Subtitle, QLabel#CardTitle {
     color: #9eaccb;
 }
+
 QLabel#CardValue {
     color: white;
     font-size: 21px;
     font-weight: 750;
 }
+
 QPushButton#NavButton {
     background: transparent;
     border: 1px solid transparent;
@@ -72,49 +96,62 @@ QPushButton#NavButton {
     color: #aab8d5;
     font-weight: 600;
 }
+
 QPushButton#NavButton:hover {
-    background: rgba(100, 145, 230, 35);
+    background: #263d66;
     color: white;
 }
+
 QPushButton#NavButton:checked {
-    background: rgba(77, 132, 235, 65);
-    border: 1px solid rgba(125, 175, 255, 75);
+    background: #304d80;
+    border: 1px solid #638bd0;
     color: white;
 }
+
 QPushButton#Primary {
     background: qlineargradient(
         x1:0, y1:0, x2:1, y2:1,
         stop:0 #438fff, stop:1 #7658e9
     );
-    border: 1px solid rgba(200, 220, 255, 90);
+    border: 1px solid #8aafff;
     border-radius: 12px;
-    padding: 12px 19px;
+    padding: 12px 18px;
     color: white;
     font-weight: 700;
 }
-QPushButton#Secondary, QComboBox {
-    background: rgba(120, 155, 220, 35);
-    border: 1px solid rgba(170, 195, 245, 65);
-    border-radius: 12px;
-    padding: 10px 14px;
+
+QPushButton#Secondary, QComboBox, QLineEdit {
+    background: #203657;
+    border: 1px solid #536e9d;
+    border-radius: 11px;
+    padding: 10px 13px;
     color: white;
 }
+
+QPushButton:disabled {
+    color: #78859e;
+    background: #202b40;
+}
+
 QTextEdit {
-    background: rgba(8, 15, 31, 190);
-    border: 1px solid rgba(150, 180, 230, 55);
+    background: #0c172c;
+    border: 1px solid #394f76;
     border-radius: 14px;
     padding: 13px;
     selection-background-color: #426ed0;
 }
+
 QComboBox QAbstractItemView {
     background: #172541;
     color: white;
     selection-background-color: #426ed0;
 }
+
 QScrollBar:vertical {
     background: transparent;
     width: 7px;
 }
+
 QScrollBar::handle:vertical {
     background: #526b9b;
     border-radius: 3px;
@@ -122,13 +159,13 @@ QScrollBar::handle:vertical {
 """
 
 
-def glass_card(title, value, description=""):
-    card = QFrame()
-    card.setObjectName("GlassCard")
-    card.setMinimumHeight(125)
+def card(title, value, description=""):
+    frame = QFrame()
+    frame.setObjectName("GlassCard")
+    frame.setMinimumHeight(120)
 
-    layout = QVBoxLayout(card)
-    layout.setContentsMargins(18, 16, 18, 16)
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(17, 15, 17, 15)
 
     heading = QLabel(title)
     heading.setObjectName("CardTitle")
@@ -146,7 +183,14 @@ def glass_card(title, value, description=""):
     layout.addWidget(note)
     layout.addStretch()
 
-    return card, number
+    return frame, number
+
+
+def make_button(text, callback, primary=False):
+    button = QPushButton(text)
+    button.setObjectName("Primary" if primary else "Secondary")
+    button.clicked.connect(callback)
+    return button
 
 
 class HackiWin(QMainWindow):
@@ -155,8 +199,8 @@ class HackiWin(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("HackiWin")
-        self.resize(1250, 800)
-        self.setMinimumSize(900, 600)
+        self.resize(1350, 850)
+        self.setMinimumSize(950, 650)
 
         self.current_efi = None
         self.hardware_values = {}
@@ -168,19 +212,18 @@ class HackiWin(QMainWindow):
         root.setContentsMargins(15, 15, 15, 15)
         root.setSpacing(15)
 
-        # SIDEBAR
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(220)
+        sidebar.setFixedWidth(225)
 
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(15, 24, 15, 20)
+        side.setContentsMargins(15, 25, 15, 20)
 
         brand = QLabel("✦ HackiWin")
         brand.setObjectName("Brand")
         side.addWidget(brand)
 
-        version = QLabel("VERSION 0.2.0")
+        version = QLabel("VERSION " + APP_VERSION)
         version.setObjectName("Subtitle")
         side.addWidget(version)
         side.addSpacing(25)
@@ -194,7 +237,7 @@ class HackiWin(QMainWindow):
             ("◈   EFI Builder", 2),
             ("◎   Compatibility", 3),
             ("▣   USB Manager", 4),
-            ("↓   Installer", 5),
+            ("↓   macOS Downloader", 5),
             ("⚙   Settings", 6),
         ]
 
@@ -210,13 +253,13 @@ class HackiWin(QMainWindow):
             self.nav_buttons.append(button)
 
         side.addStretch()
+
         footer = QLabel("HACKIWIN • DESKTOP")
         footer.setObjectName("Subtitle")
         side.addWidget(footer)
 
         root.addWidget(sidebar)
 
-        # MAIN CONTENT
         content = QVBoxLayout()
         content.setContentsMargins(5, 5, 5, 5)
         content.setSpacing(15)
@@ -237,7 +280,7 @@ class HackiWin(QMainWindow):
         self.pages.addWidget(self.create_efi())
         self.pages.addWidget(self.create_compatibility())
         self.pages.addWidget(self.create_usb())
-        self.pages.addWidget(self.create_installer())
+        self.pages.addWidget(self.create_downloader())
         self.pages.addWidget(self.create_settings())
 
         content.addWidget(self.pages)
@@ -251,23 +294,25 @@ class HackiWin(QMainWindow):
     def show_page(self, index):
         names = [
             "Overview", "Hardware", "EFI Builder",
-            "Compatibility", "USB Manager", "Installer",
-            "Settings"
+            "Compatibility", "USB Manager",
+            "macOS Downloader", "Settings"
         ]
 
-        subtitles = [
+        descriptions = [
             "Your hardware, your tools, your HackiWin.",
             "Explore your computer's hardware.",
-            "Create and inspect EFI project structures.",
-            "Review hardware information.",
-            "View connected USB devices.",
-            "macOS installer information and preparation.",
+            "Create, inspect and validate EFI projects.",
+            "Review your hardware information.",
+            "Inspect connected USB devices.",
+            "Explore macOS installer releases.",
             "HackiWin application settings."
         ]
 
         self.pages.setCurrentIndex(index)
         self.page_heading.setText(names[index])
-        self.page_subtitle.setText(subtitles[index])
+        self.page_subtitle.setText(descriptions[index])
+
+    # OVERVIEW
 
     def create_overview(self):
         page = QWidget()
@@ -279,11 +324,11 @@ class HackiWin(QMainWindow):
         hero_layout = QVBoxLayout(hero)
 
         welcome = QLabel("Welcome to HackiWin")
-        welcome.setStyleSheet("font-size: 26px; font-weight: 800;")
+        welcome.setStyleSheet("font-size:27px;font-weight:800;")
 
         description = QLabel(
-            "A modern desktop toolkit for exploring hardware "
-            "and managing EFI projects."
+            "Your desktop toolkit for hardware information, "
+            "EFI project management and macOS installer research."
         )
         description.setObjectName("Subtitle")
         description.setWordWrap(True)
@@ -294,35 +339,35 @@ class HackiWin(QMainWindow):
 
         cards = QHBoxLayout()
 
-        self.os_card, self.os_value = glass_card(
+        self.os_card, self.os_value = card(
             "OPERATING SYSTEM", platform.system(), "Detected platform"
         )
-        self.cpu_card, self.cpu_value = glass_card(
+        self.cpu_card, self.cpu_value = card(
             "PROCESSOR", "Not scanned", "CPU information"
         )
-        self.ram_card, self.ram_value = glass_card(
-            "MEMORY", "Not scanned", "Installed system memory"
+        self.ram_card, self.ram_value = card(
+            "MEMORY", "Not scanned", "Installed memory"
         )
 
-        for card in (
-            self.os_card, self.cpu_card, self.ram_card
-        ):
-            cards.addWidget(card)
+        for item in (self.os_card, self.cpu_card, self.ram_card):
+            cards.addWidget(item)
 
         layout.addLayout(cards)
 
-        scan = QPushButton("Scan hardware")
-        scan.setObjectName("Primary")
-        scan.clicked.connect(self.scan_hardware)
-        layout.addWidget(scan)
-
-        efi = QPushButton("Open EFI Builder")
-        efi.setObjectName("Secondary")
-        efi.clicked.connect(lambda: self.show_page(2))
-        layout.addWidget(efi)
+        layout.addWidget(
+            make_button("Scan hardware", self.scan_hardware, True)
+        )
+        layout.addWidget(
+            make_button("Open EFI Builder", lambda: self.show_page(2))
+        )
+        layout.addWidget(
+            make_button("Open macOS Downloader", lambda: self.show_page(5))
+        )
 
         layout.addStretch()
         return page
+
+    # HARDWARE
 
     def create_hardware(self):
         page = QWidget()
@@ -331,13 +376,31 @@ class HackiWin(QMainWindow):
         self.hardware_output = QTextEdit()
         self.hardware_output.setReadOnly(True)
 
-        scan = QPushButton("Scan hardware")
-        scan.setObjectName("Primary")
-        scan.clicked.connect(self.scan_hardware)
-
         layout.addWidget(self.hardware_output)
-        layout.addWidget(scan)
+        layout.addWidget(
+            make_button("Scan hardware", self.scan_hardware, True)
+        )
+
         return page
+
+    def scan_hardware(self):
+        try:
+            info = get_hardware()
+            self.hardware_values = info
+
+            if hasattr(self, "hardware_output"):
+                self.hardware_output.setPlainText(
+                    "\n".join(f"{key}: {value}" for key, value in info.items())
+                )
+
+            self.cpu_value.setText(str(info.get("CPU", "Unknown")))
+            self.ram_value.setText(str(info.get("RAM", "Unknown")))
+            self.os_value.setText(platform.system())
+
+        except Exception as error:
+            QMessageBox.warning(self, "Hardware error", str(error))
+
+    # EFI BUILDER
 
     def create_efi(self):
         page = QWidget()
@@ -348,29 +411,48 @@ class HackiWin(QMainWindow):
         intro.setObjectName("GlassCard")
         intro_layout = QVBoxLayout(intro)
 
-        intro_layout.addWidget(QLabel("EFI Project Builder"))
+        title = QLabel("EFI Project Manager")
+        title.setStyleSheet("font-size:21px;font-weight:800;")
 
         note = QLabel(
-            "Create an EFI folder structure, add supplied files, "
-            "validate its structure and export a ZIP. "
-            "A folder structure alone is not a bootable EFI."
+            "Create and inspect EFI folders, add individual files, "
+            "validate configuration syntax and export project archives."
         )
         note.setObjectName("Subtitle")
         note.setWordWrap(True)
-        intro_layout.addWidget(note)
 
+        intro_layout.addWidget(title)
+        intro_layout.addWidget(note)
         layout.addWidget(intro)
 
-        self.efi_output = QTextEdit()
-        self.efi_output.setReadOnly(True)
-        self.efi_output.setPlaceholderText(
-            "EFI builder messages will appear here..."
-        )
-        layout.addWidget(self.efi_output, 1)
+        self.efi_location = QLabel("No EFI project selected")
+        self.efi_location.setObjectName("Subtitle")
+        self.efi_location.setWordWrap(True)
+        layout.addWidget(self.efi_location)
 
-        create_button = QPushButton("Create EFI project")
-        create_button.setObjectName("Primary")
-        create_button.clicked.connect(self.build_efi)
+        actions = QGridLayout()
+        actions.setSpacing(10)
+
+        actions.addWidget(
+            make_button("＋ Create EFI", self.build_efi, True), 0, 0
+        )
+        actions.addWidget(
+            make_button("▣ Open EFI folder", self.open_efi), 0, 1
+        )
+        actions.addWidget(
+            make_button("＋ Add component", self.add_efi_component), 1, 0
+        )
+        actions.addWidget(
+            make_button("✓ Validate EFI", self.check_efi), 1, 1
+        )
+        actions.addWidget(
+            make_button("⌘ Check config.plist", self.check_config), 2, 0
+        )
+        actions.addWidget(
+            make_button("↓ Export EFI ZIP", self.save_efi), 2, 1
+        )
+
+        layout.addLayout(actions)
 
         self.component_category = QComboBox()
         self.component_category.addItems([
@@ -378,121 +460,27 @@ class HackiWin(QMainWindow):
             "ACPI", "Tools", "Resources"
         ])
 
-        add_button = QPushButton("Add component file")
-        add_button.setObjectName("Secondary")
-        add_button.clicked.connect(self.add_efi_component)
-
-        validate_button = QPushButton("Validate EFI")
-        validate_button.setObjectName("Secondary")
-        validate_button.clicked.connect(self.check_efi)
-
-        export_button = QPushButton("Export EFI ZIP")
-        export_button.setObjectName("Secondary")
-        export_button.clicked.connect(self.save_efi)
-
-        layout.addWidget(create_button)
+        layout.addWidget(QLabel("Component destination"))
         layout.addWidget(self.component_category)
 
-        buttons = QHBoxLayout()
-        buttons.addWidget(add_button)
-        buttons.addWidget(validate_button)
-        buttons.addWidget(export_button)
-        layout.addLayout(buttons)
-
-        return page
-
-    def create_compatibility(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-
-        self.compatibility_output = QTextEdit()
-        self.compatibility_output.setReadOnly(True)
-
-        button = QPushButton("Analyze hardware")
-        button.setObjectName("Primary")
-        button.clicked.connect(self.check_compatibility)
-
-        layout.addWidget(self.compatibility_output)
-        layout.addWidget(button)
-        return page
-
-    def create_usb(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-
-        self.usb_output = QTextEdit()
-        self.usb_output.setReadOnly(True)
-
-        button = QPushButton("Scan USB devices")
-        button.setObjectName("Primary")
-        button.clicked.connect(self.scan_usb)
-
-        layout.addWidget(self.usb_output)
-        layout.addWidget(button)
-        return page
-
-    def create_installer(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-
-        self.installer_output = QTextEdit()
-        self.installer_output.setReadOnly(True)
-
-        button = QPushButton("Check installer information")
-        button.setObjectName("Primary")
-        button.clicked.connect(self.check_installer)
-
-        layout.addWidget(self.installer_output)
-        layout.addWidget(button)
-        return page
-
-    def create_settings(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-
-        card = QFrame()
-        card.setObjectName("GlassCard")
-        card_layout = QVBoxLayout(card)
-
-        card_layout.addWidget(QLabel("About HackiWin"))
-        card_layout.addWidget(QLabel("Version: 0.2.0"))
-        card_layout.addWidget(
-            QLabel("Desktop application • Windows and macOS")
+        self.efi_output = QTextEdit()
+        self.efi_output.setReadOnly(True)
+        self.efi_output.setPlaceholderText(
+            "EFI project information and validation results..."
         )
 
-        layout.addWidget(card)
-        layout.addStretch()
+        layout.addWidget(self.efi_output, 1)
         return page
 
-    # HARDWARE
-
-    def scan_hardware(self):
-        try:
-            info = get_hardware()
-            self.hardware_values = info
-
-            if hasattr(self, "hardware_output"):
-                self.hardware_output.setPlainText(
-                    "\n".join(
-                        f"{key}: {value}"
-                        for key, value in info.items()
-                    )
-                )
-
-            self.cpu_value.setText(info.get("CPU", "Unknown"))
-            self.ram_value.setText(info.get("RAM", "Unknown"))
-            self.os_value.setText(platform.system())
-
-        except Exception as error:
-            QMessageBox.warning(
-                self, "Hardware scan failed", str(error)
-            )
-
-    # EFI BUILDER
+    def set_efi(self, path):
+        self.current_efi = Path(path)
+        self.efi_location.setText(
+            "Current project: " + str(self.current_efi)
+        )
 
     def build_efi(self):
         destination = QFileDialog.getExistingDirectory(
-            self, "Choose where to create the EFI project"
+            self, "Choose EFI project destination"
         )
 
         if not destination:
@@ -500,31 +488,66 @@ class HackiWin(QMainWindow):
 
         try:
             result = create_efi_structure(destination)
-            self.current_efi = Path(result["path"])
+            self.set_efi(result["path"])
 
             self.efi_output.setPlainText(
-                "EFI project structure created.\n\n"
+                "EFI project created.\n\n"
                 f"Location: {self.current_efi}\n\n"
-                "This is a starter folder structure, not a "
-                "bootable EFI. Required verified components "
-                "and a compatible configuration are still needed."
+                "This is a folder structure only. It is not a "
+                "bootable EFI and does not contain a generated "
+                "OpenCore configuration."
             )
 
         except Exception as error:
-            QMessageBox.warning(
-                self, "EFI creation failed", str(error)
-            )
+            QMessageBox.warning(self, "EFI creation failed", str(error))
+
+    def open_efi(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, "Select EFI folder or its parent"
+        )
+
+        if not folder:
+            return
+
+        selected = Path(folder)
+
+        if (selected / "EFI").is_dir():
+            selected = selected / "EFI"
+
+        if not selected.is_dir():
+            QMessageBox.warning(self, "Invalid folder", "Folder not found.")
+            return
+
+        self.set_efi(selected)
+        self.inspect_efi_contents()
+
+    def inspect_efi_contents(self):
+        if self.current_efi is None:
+            return
+
+        lines = [
+            "EFI PROJECT CONTENTS",
+            "====================",
+            str(self.current_efi),
+            ""
+        ]
+
+        for item in sorted(self.current_efi.rglob("*")):
+            relative = item.relative_to(self.current_efi)
+            prefix = "[DIR] " if item.is_dir() else "[FILE] "
+            lines.append(prefix + str(relative))
+
+        self.efi_output.setPlainText("\n".join(lines))
 
     def add_efi_component(self):
         if self.current_efi is None:
             QMessageBox.warning(
-                self, "No project",
-                "Create an EFI project first."
+                self, "No project", "Create or open an EFI project first."
             )
             return
 
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Select a component file"
+            self, "Select individual component file"
         )
 
         if not file_path:
@@ -544,25 +567,14 @@ class HackiWin(QMainWindow):
             )
 
         except Exception as error:
-            QMessageBox.warning(
-                self, "Component error", str(error)
-            )
+            QMessageBox.warning(self, "Component error", str(error))
 
     def check_efi(self):
         if self.current_efi is None:
-            folder = QFileDialog.getExistingDirectory(
-                self, "Select EFI folder"
+            QMessageBox.warning(
+                self, "No project", "Open or create an EFI project first."
             )
-
-            if not folder:
-                return
-
-            selected = Path(folder)
-            self.current_efi = (
-                selected / "EFI"
-                if (selected / "EFI").is_dir()
-                else selected
-            )
+            return
 
         try:
             result = validate_efi(str(self.current_efi))
@@ -574,41 +586,54 @@ class HackiWin(QMainWindow):
                 "",
                 f"Valid structure: {result['valid']}",
                 "",
-                "Missing files:"
+                "Missing required files:"
             ]
 
-            if result["missing_files"]:
-                lines.extend(result["missing_files"])
-            else:
-                lines.append("None")
-
+            lines.extend(result["missing_files"] or ["None"])
             lines.extend([
                 "",
                 "Configuration:",
                 result["config"]["message"],
                 "",
-                "Note: structural validation does not guarantee "
-                "hardware compatibility or successful booting."
+                "Structural validation does not guarantee bootability."
             ])
 
             self.efi_output.setPlainText("\n".join(lines))
 
         except Exception as error:
+            QMessageBox.warning(self, "Validation error", str(error))
+
+    def check_config(self):
+        if self.current_efi is None:
             QMessageBox.warning(
-                self, "Validation failed", str(error)
+                self, "No project", "Open or create an EFI project first."
             )
+            return
+
+        config = self.current_efi / "OC" / "config.plist"
+
+        try:
+            result = validate_config(str(config))
+            self.efi_output.setPlainText(
+                "CONFIGURATION CHECK\n"
+                "===================\n\n"
+                + result["message"]
+                + "\n\nThis checks plist syntax only, not OpenCore correctness."
+            )
+
+        except Exception as error:
+            QMessageBox.warning(self, "Config check failed", str(error))
 
     def save_efi(self):
         if self.current_efi is None:
             QMessageBox.warning(
-                self, "No EFI project",
-                "Create or select an EFI project first."
+                self, "No project", "Open or create an EFI project first."
             )
             return
 
         destination, _ = QFileDialog.getSaveFileName(
             self,
-            "Export EFI",
+            "Export EFI ZIP",
             "HackiWin-EFI.zip",
             "ZIP files (*.zip)"
         )
@@ -616,23 +641,37 @@ class HackiWin(QMainWindow):
         if not destination:
             return
 
-        try:
-            export_efi(
-                str(self.current_efi),
-                destination
+        if Path(destination).exists():
+            QMessageBox.warning(
+                self, "File exists",
+                "Choose a new filename to avoid overwriting an existing archive."
             )
+            return
 
+        try:
+            result = export_efi(str(self.current_efi), destination)
             QMessageBox.information(
-                self, "Export complete",
-                "EFI project ZIP exported successfully."
+                self, "Export complete", f"Saved: {result}"
             )
 
         except Exception as error:
-            QMessageBox.critical(
-                self, "Export failed", str(error)
-            )
+            QMessageBox.warning(self, "Export failed", str(error))
 
     # COMPATIBILITY
+
+    def create_compatibility(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+
+        self.compatibility_output = QTextEdit()
+        self.compatibility_output.setReadOnly(True)
+
+        layout.addWidget(self.compatibility_output)
+        layout.addWidget(
+            make_button("Analyze hardware", self.check_compatibility, True)
+        )
+
+        return page
 
     def check_compatibility(self):
         try:
@@ -658,20 +697,38 @@ class HackiWin(QMainWindow):
                 ])
 
             lines.append(
-                "Compatibility is not guaranteed. "
-                "Exact component and OS support require verification."
+                "Compatibility is informational, not guaranteed."
             )
 
-            self.compatibility_output.setPlainText(
-                "\n".join(lines)
-            )
+            self.compatibility_output.setPlainText("\n".join(lines))
 
         except Exception as error:
-            QMessageBox.warning(
-                self, "Compatibility error", str(error)
-            )
+            QMessageBox.warning(self, "Compatibility error", str(error))
 
     # USB MANAGER
+
+    def create_usb(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+
+        intro = QLabel(
+            "USB DEVICE MANAGER\n\n"
+            "Inspect connected USB devices. This version does not "
+            "erase, partition or write to storage devices."
+        )
+        intro.setObjectName("Subtitle")
+        intro.setWordWrap(True)
+
+        self.usb_output = QTextEdit()
+        self.usb_output.setReadOnly(True)
+
+        layout.addWidget(intro)
+        layout.addWidget(self.usb_output, 1)
+        layout.addWidget(
+            make_button("Scan USB devices", self.scan_usb, True)
+        )
+
+        return page
 
     def scan_usb(self):
         try:
@@ -686,9 +743,7 @@ class HackiWin(QMainWindow):
             devices = result["devices"]
 
             if not devices:
-                self.usb_output.setPlainText(
-                    "No USB devices found."
-                )
+                self.usb_output.setPlainText("No USB devices found.")
                 return
 
             lines = ["CONNECTED USB DEVICES", "======================"]
@@ -710,19 +765,84 @@ class HackiWin(QMainWindow):
             self.usb_output.setPlainText("\n".join(lines))
 
         except Exception as error:
-            QMessageBox.warning(
-                self, "USB scan failed", str(error)
-            )
+            QMessageBox.warning(self, "USB scan failed", str(error))
 
-    # INSTALLER ASSISTANT
+    # MACOS DOWNLOADER
+
+    def create_downloader(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+
+        intro = QFrame()
+        intro.setObjectName("GlassCard")
+        intro_layout = QVBoxLayout(intro)
+
+        heading = QLabel("macOS Installer Library")
+        heading.setStyleSheet("font-size:22px;font-weight:800;")
+
+        note = QLabel(
+            "Choose a macOS release to open Apple's official "
+            "download information. Availability and compatibility "
+            "depend on the Mac model and release."
+        )
+        note.setObjectName("Subtitle")
+        note.setWordWrap(True)
+
+        intro_layout.addWidget(heading)
+        intro_layout.addWidget(note)
+        layout.addWidget(intro)
+
+        self.macos_version = QComboBox()
+
+        for name, url in MACOS_RELEASES:
+            self.macos_version.addItem(name, url)
+
+        layout.addWidget(QLabel("Select macOS version"))
+        layout.addWidget(self.macos_version)
+
+        layout.addWidget(
+            make_button(
+                "Open official Apple download information",
+                self.open_macos_download,
+                True
+            )
+        )
+
+        self.installer_output = QTextEdit()
+        self.installer_output.setReadOnly(True)
+
+        layout.addWidget(self.installer_output, 1)
+
+        layout.addWidget(
+            make_button(
+                "Check local installer status",
+                self.check_installer
+            )
+        )
+
+        self.installer_output.setPlainText(
+            "Available release catalogue:\n\n"
+            + "\n".join(name for name, url in MACOS_RELEASES)
+            + "\n\nSelecting a release opens Apple's official "
+            "download information. This catalogue does not directly "
+            "download installer files."
+        )
+
+        return page
+
+    def open_macos_download(self):
+        url = self.macos_version.currentData()
+
+        if url:
+            webbrowser.open(url)
 
     def check_installer(self):
         try:
             result = get_installer_status()
 
             lines = [
-                "MACOS INSTALLER ASSISTANT",
-                "=========================",
+                "LOCAL INSTALLER STATUS",
+                "======================",
                 f"Platform: {result['platform']}",
                 "",
                 result["message"],
@@ -737,30 +857,39 @@ class HackiWin(QMainWindow):
                     lines.extend([
                         "",
                         installer["name"],
-                        f"Path: {installer['path']}",
-                        "Installer utility available: "
-                        f"{installer['createinstallmedia_available']}"
+                        f"Path: {installer['path']}"
                     ])
             else:
                 lines.append("No local installers detected.")
 
-            lines.extend([
-                "",
-                "Official Apple download information:",
-                result["download_url"],
-                "",
-                "Apple installation guide:",
-                result["guide_url"]
-            ])
-
-            self.installer_output.setPlainText(
-                "\n".join(lines)
-            )
+            self.installer_output.setPlainText("\n".join(lines))
 
         except Exception as error:
-            QMessageBox.warning(
-                self, "Installer check failed", str(error)
-            )
+            QMessageBox.warning(self, "Installer error", str(error))
+
+    # SETTINGS
+
+    def create_settings(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+
+        about = QFrame()
+        about.setObjectName("GlassCard")
+        about_layout = QVBoxLayout(about)
+
+        about_layout.addWidget(QLabel("About HackiWin"))
+        about_layout.addWidget(QLabel("Version: " + APP_VERSION))
+        about_layout.addWidget(
+            QLabel("Desktop application • Windows and macOS")
+        )
+        about_layout.addWidget(
+            QLabel("EFI validation and compatibility reports are informational.")
+        )
+
+        layout.addWidget(about)
+        layout.addStretch()
+
+        return page
 
 
 if __name__ == "__main__":
